@@ -24,10 +24,6 @@ page_header('Счета');
 ?>
 <h1>Счета клиентов</h1>
 
-<?php if (!empty($_GET['msg'])): ?>
-    <div class="msg"><?= h($_GET['msg']) ?></div>
-<?php endif; ?>
-
 <form class="filter" method="get">
     Месяц:
     <select name="period" onchange="this.form.submit()">
@@ -36,6 +32,7 @@ page_header('Счета');
         <?php endforeach; ?>
     </select>
     <a href="export_1c.php">Выгрузить отправленные счета в 1С</a>
+    <a href="billing.php?period=<?= h(rawurlencode($period)) ?>">Пересчитать счета за месяц</a>
 </form>
 
 <table class="grid">
@@ -71,9 +68,4 @@ page_header('Счета');
     </tbody>
 </table>
 
-<h2>Сформировать счета за месяц</h2>
-<form class="actions" method="post" action="billing_run.php">
-    <input type="month" name="period" value="<?= h($period) ?>">
-    <button type="submit">Сформировать</button>
-</form>
 <?php page_footer();

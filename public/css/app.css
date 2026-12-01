@@ -122,3 +122,19 @@ table.info th {
     padding: 8px 12px;
     margin-bottom: 12px;
 }
+
+.filter a + a {
+    margin-left: 12px;
+}
+
+.request-error {
+    color: #731d17;
+    font-weight: bold;
+}
+
+.volume-reference {
+    display: block;
+    color: #556371;
+    font-size: 12px;
+    white-space: nowrap;
+}

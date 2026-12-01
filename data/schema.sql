@@ -43,3 +43,6 @@ CREATE TABLE invoice_lines (
     trip_id INTEGER NOT NULL REFERENCES trips(id),
     amount REAL NOT NULL
 );
+
+CREATE UNIQUE INDEX invoices_client_period ON invoices(client_id, period);
+CREATE UNIQUE INDEX invoice_lines_invoice_trip ON invoice_lines(invoice_id, trip_id);

@@ -14,12 +14,6 @@ $cargo = db()->query("SELECT c.*, cl.name AS client_name
     WHERE c.trip_id = $id
     ORDER BY cl.name, c.id")->fetchAll();
 
-$shares = calc_share($id);
-$shares_total = 0;
-foreach ($shares as $share) {
-    $shares_total += $share['amount'];
-}
-
 page_header('Рейс ' . $trip['number']);
 ?>
 <p><a href="index.php">← Рейсы</a></p>
@@ -33,7 +27,7 @@ page_header('Рейс ' . $trip['number']);
 </table>
 
 <h2>Грузы</h2>
-<table class="grid">
+<table id="trip-cargo" class="grid">
     <thead>
     <tr>
         <th>Клиент</th>
@@ -49,7 +43,9 @@ page_header('Рейс ' . $trip['number']);
             <td><?= h($c['client_name']) ?></td>
             <td><?= h($c['description']) ?></td>
             <td class="r"><?= num($c['weight_kg']) ?></td>
-            <td class="r"><?= $c['volume_m3'] !== null ? num($c['volume_m3'], 1) : '' ?></td>
+            <td class="r" data-cargo-volume="<?= (int)$c['id'] ?>">
+                <?= $c['volume_m3'] !== null ? num($c['volume_m3'], 1) : '—' ?>
+            </td>
             <td class="r"><?= $c['pallets'] !== null ? $c['pallets'] : '' ?></td>
         </tr>
     <?php endforeach; ?>
@@ -59,29 +55,32 @@ page_header('Рейс ' . $trip['number']);
     </tbody>
 </table>
 
-<h2>Доли клиентов</h2>
-<table class="grid">
+<h2>Распределение стоимости</h2>
+<div id="trip-split" data-trip-id="<?= $id ?>">
+<p class="request-status" role="status">Загрузка распределения…</p>
+<table class="grid" hidden>
     <thead>
     <tr>
         <th>Клиент</th>
+        <th class="r">Грузов</th>
         <th class="r">Вес, кг</th>
+        <th class="r">Объём, м³</th>
         <th class="r">Доля, %</th>
         <th class="r">Сумма, ₽</th>
     </tr>
     </thead>
-    <tbody>
-    <?php foreach ($shares as $share): ?>
-        <tr>
-            <td><?= h($share['name']) ?></td>
-            <td class="r"><?= num($share['weight_kg']) ?></td>
-            <td class="r"><?= num($share['share'] * 100, 1) ?></td>
-            <td class="r"><?= money($share['amount']) ?></td>
-        </tr>
-    <?php endforeach; ?>
+    <tbody></tbody>
+    <tfoot>
     <tr class="total">
-        <td colspan="3">Итого</td>
-        <td class="r"><?= money($shares_total) ?></td>
+        <td colspan="5">Итого по клиентам</td>
+        <td class="r split-total"></td>
     </tr>
-    </tbody>
+    <tr class="total">
+        <td colspan="5">Стоимость рейса</td>
+        <td class="r split-cost"></td>
+    </tr>
+    </tfoot>
 </table>
+</div>
+<script src="js/trip_split.js"></script>
 <?php page_footer();

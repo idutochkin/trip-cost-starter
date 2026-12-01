@@ -56,11 +56,41 @@ function json_out($data, $code = 200)
     exit;
 }
 
+function billing_period_valid(mixed $period): bool
+{
+    return is_string($period) && preg_match('/\A(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])\z/', $period) === 1;
+}
+
+/**
+ * Проверяет HTTP-метод и переводит ошибки расчёта и SQLite в ответы API.
+ */
+function billing_api(string $method, callable $handler): never
+{
+    header('Cache-Control: no-store');
+    if ($_SERVER['REQUEST_METHOD'] !== $method) {
+        header('Allow: ' . $method);
+        json_out(array('error' => 'Недопустимый метод запроса.'), 405);
+    }
+    try {
+        json_out($handler());
+    } catch (DomainException $error) {
+        json_out(array('error' => $error->getMessage()), $error->getCode());
+    } catch (Throwable $error) {
+        if (sqlite_busy($error)) {
+            header('Retry-After: 2');
+            json_out(array('error' => 'База занята. Повторите запрос чуть позже.'), 503);
+        }
+        error_log($error->getMessage());
+        json_out(array('error' => 'Не удалось выполнить расчёт.'), 500);
+    }
+}
+
 function page_header($title)
 {
     $menu = array(
         'index.php' => 'Рейсы',
         'invoices.php' => 'Счета',
+        'billing.php' => 'Счета за месяц',
         'load_report.php' => 'Загрузка машин',
     );
     $current = basename($_SERVER['SCRIPT_NAME']);
