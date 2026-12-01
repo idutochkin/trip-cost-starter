@@ -36,6 +36,19 @@ function calc_share($trip_id)
 }
 
 /**
+ * Проверяет, что после записи сумма совпадёт при чтении и при форматировании для CSV.
+ */
+function check_billing_amount(PDOStatement $as_real, int $cents, string $context): void
+{
+    $decimal = cents_string($cents);
+    $as_real->execute(array($decimal));
+    $rubles = $as_real->fetchColumn();
+    if (scaled_units($rubles, 100, $context) !== $cents || number_format($rubles, 2, '.', '') !== $decimal) {
+        throw new DomainException("$context. Сумму нельзя сохранить с точностью до копейки.", 422);
+    }
+}
+
+/**
  * Сравнивает сохранённые счета с начислениями по рейсам выбранного месяца.
  * Один и тот же расчёт используется для предпросмотра и записи.
  */
@@ -70,6 +83,7 @@ function billing_plan(PDO $db, string $period): array
     }
 
     $lines_query = $db->prepare("SELECT id, trip_id, amount FROM invoice_lines WHERE invoice_id = ? ORDER BY trip_id, id");
+    $as_real = $db->prepare("SELECT CAST(? AS REAL)");
     $entries = array();
     $before_state = array();
     $after_state = array();
@@ -91,18 +105,27 @@ function billing_plan(PDO $db, string $period): array
                 $saved[$line['trip_id']] = scaled_units($line['amount'], 100, "Счёт № {$invoice['id']}");
             }
         }
-        ksort($amounts, SORT_NUMERIC);
-        $before = scaled_units($invoice['total'] ?? 0, 100, "Клиент № $id");
+        $context = "Клиент № $id";
+        $before = scaled_units($invoice['total'] ?? 0, 100, $context);
         $after = $before;
         // Счёт сохраняет исходные строки и сумму, если у клиента нет подходящих рейсов.
         $operation = 'skipped';
         if ($amounts) {
             $after = 0;
             foreach ($amounts as $amount) {
-                $after = add_units($after, $amount, "Клиент № $id");
+                $after = add_units($after, $amount, $context);
             }
-            $matched = $saved === $amounts && count($lines) === count($saved) && $before === $after;
+            // Для сравнения состав строк сортируется по ключу. Запись сохраняет порядок отправления для CSV.
+            $by_trip = $amounts;
+            ksort($by_trip, SORT_NUMERIC);
+            $matched = $saved === $by_trip && count($lines) === count($saved) && $before === $after;
             $operation = !$invoice ? 'create' : ($matched ? 'unchanged' : 'update');
+            if (!$matched) {
+                check_billing_amount($as_real, $after, $context);
+                foreach ($amounts as $trip_id => $amount) {
+                    check_billing_amount($as_real, $amount, "$context, рейс № $trip_id");
+                }
+            }
         }
         $status = $invoice['status'] ?? 'draft';
         $sent_at = $invoice['sent_at'] ?? null;
@@ -110,7 +133,7 @@ function billing_plan(PDO $db, string $period): array
         $entries[$id] = array(
             'client_id' => $id, 'name' => $client['name'], 'invoice_id' => $invoice['id'] ?? null,
             'before' => cents_string($before), 'after' => cents_string($after),
-            'diff' => cents_string(add_units($after, -$before, "Клиент № $id")),
+            'diff' => cents_string(add_units($after, -$before, $context)),
             'operation' => $operation, 'status' => $status, 'sent_at' => $sent_at, 'exported_at' => $exported_at,
             'amounts' => $amounts,
         );
@@ -171,10 +194,10 @@ function billing_apply(PDO $db, string $period, ?string $preview_version): array
             'total_before' => $plan['total_before'], 'total_after' => $plan['total_after'],
         );
         $create = $db->prepare("INSERT INTO invoices (client_id, period, status, total, created_at)
-            VALUES (?, ?, 'draft', ?, datetime('now', 'localtime'))");
-        $update = $db->prepare("UPDATE invoices SET total = ? WHERE id = ?");
+            VALUES (?, ?, 'draft', CAST(? AS REAL), datetime('now', 'localtime'))");
+        $update = $db->prepare("UPDATE invoices SET total = CAST(? AS REAL) WHERE id = ?");
         $remove = $db->prepare("DELETE FROM invoice_lines WHERE invoice_id = ?");
-        $insert = $db->prepare("INSERT INTO invoice_lines (invoice_id, trip_id, amount) VALUES (?, ?, ?)");
+        $insert = $db->prepare("INSERT INTO invoice_lines (invoice_id, trip_id, amount) VALUES (?, ?, CAST(? AS REAL))");
 
         foreach ($pending as $entry) {
             if ($entry['operation'] === 'create') {

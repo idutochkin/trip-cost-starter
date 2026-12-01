@@ -188,6 +188,67 @@ def verify_billing(project, db, first, second):
         assert fresh.execute("SELECT status FROM invoices WHERE client_id = 1 AND period = '2026-10'").fetchone() == ("draft",)
 
 
+def verify_export_line_order(db, server):
+    period = "2027-02"
+    with db:
+        db.executemany("""INSERT INTO trips (id, number, departure_date, cost, status)
+            VALUES (?, ?, ?, 100, 'delivered')""",
+                       [(101, "ТЕСТ-101", "2027-02-02 10:00"), (102, "ТЕСТ-102", "2027-02-01 10:00")])
+        db.executemany("INSERT INTO cargo (trip_id, client_id, weight_kg, volume_m3) VALUES (?, 4, 100, 1)",
+                       [(101,), (102,)])
+        db.execute("INSERT INTO invoices (id, client_id, period, status, total) VALUES (101, 4, ?, 'sent', 200)",
+                   (period,))
+        db.executemany("INSERT INTO invoice_lines (invoice_id, trip_id, amount) VALUES (101, ?, 100)",
+                       [(101,), (102,)])
+
+    original = snapshot(db)
+    assert apply(server, period=period)["updated"] == 0 and snapshot(db) == original
+
+    with db:
+        db.execute("UPDATE trips SET cost = 120 WHERE id = 102")
+    plan = preview(server, period)
+    assert apply(server, plan["preview_version"], period=period)["updated"] == 1
+    updated = snapshot(db)
+    assert apply(server, plan["preview_version"], period=period)["updated"] == 0 and snapshot(db) == updated
+    rows = [row for row in export(server) if row[0] == "101"]
+    assert [(row[4], row[5]) for row in rows] == [("ТЕСТ-102", "120,00"), ("ТЕСТ-101", "100,00")]
+
+
+def verify_billing_amount_precision(db, server):
+    period = "2027-03"
+    with db:
+        db.executemany("""INSERT INTO trips (id, number, departure_date, cost, status)
+            VALUES (?, ?, ?, ?, 'delivered')""",
+                       [(103, "ТЕСТ-103", "2027-03-01 10:00", "60000000000000.03"),
+                        (104, "ТЕСТ-104", "2027-03-02 10:00", "60000000000000.00")])
+        db.executemany("INSERT INTO cargo (trip_id, client_id, weight_kg, volume_m3) VALUES (?, 4, 1, 0.000001)",
+                       [(103,), (104,)])
+
+    original = snapshot(db)
+    for cost in ("60000000000000.03", "60000000000000.04"):
+        with db:
+            db.execute("UPDATE trips SET cost = ? WHERE id = 103", (cost,))
+        assert "с точностью до копейки" in preview(server, period, 422)["error"]
+        assert "с точностью до копейки" in apply(server, expected=422, period=period)["error"]
+        assert snapshot(db) == original
+
+    with db:
+        db.execute("UPDATE trips SET cost = 60000000000000.25 WHERE id IN (103, 104)")
+    plan = preview(server, period)
+    assert plan["total_after"] == "120000000000000.50"
+    result = apply(server, plan["preview_version"], period=period)
+    assert result["created"] == 1
+    saved = snapshot(db)
+    repeat = apply(server, period=period)
+    assert repeat["total_before"] == repeat["total_after"] == plan["total_after"]
+    assert repeat["created"] == repeat["updated"] == 0 and snapshot(db) == saved
+    invoice_id = result["changes"][0]["invoice_id"]
+    with db:
+        db.execute("UPDATE invoices SET status = 'sent' WHERE id = ?", (invoice_id,))
+    amounts = [row[5] for row in export(server) if row[0] == str(invoice_id)]
+    assert amounts == ["60000000000000,25", "60000000000000,25"]
+
+
 with ExitStack() as stack:
     project = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     for folder in ("bin", "lib", "public"):
@@ -206,4 +267,8 @@ with ExitStack() as stack:
     servers = [start_server(stack, project) for _ in range(2)]
     verify_trip_split(servers[0])
     verify_billing(project, db, *servers)
-    print("API, migration, October, rollback, concurrent applies/exports and weight report passed.")
+    with sqlite3.connect(data / "app.sqlite") as fresh:
+        verify_export_line_order(fresh, servers[0])
+        verify_billing_amount_precision(fresh, servers[0])
+    print("API, migration, October, rollback, concurrent applies/exports, weight report, "
+          "CSV order and billing precision passed.")
